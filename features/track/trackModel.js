@@ -48,6 +48,7 @@ export class TrackModel {
     this.seed = Number.isFinite(seed) ? seed : 1;
     this.segments = [];
     this._generatedTo = 0;
+    this._cycle = 0;
     this._appendAuthoredOpening();
     this._generatedTo = 370;
   }
@@ -67,11 +68,10 @@ export class TrackModel {
 
   ensureGeneratedTo(sMax) {
     if (!Number.isFinite(sMax) || sMax <= this._generatedTo) return this.segments;
-    // Repeat a four-piece course phrase beyond the guaranteed opening. Every
-    // boundary has zero lateral slope, so adding segments never changes prior samples.
-    let start = this._generatedTo;
-    let cycle = Math.floor((start - 370) / 366);
-    while (start < sMax) {
+    // Repeat complete four-piece course cycles beyond the guaranteed opening so
+    // incremental extensions never restart mid-cycle or displace forks and gaps.
+    while (this._generatedTo < sMax) {
+      const cycle = this._cycle;
       const base = 370 + cycle * 366;
       const defs = [
         ['curve', 58, { curve: cycle % 2 ? -1 : 1 }],
@@ -82,8 +82,8 @@ export class TrackModel {
           sRampEnd: base + 246, sGapEnd: base + 342, sEnd: base + 366,
           gapLength: 96, landingHalfWidth: TRACK.LANDING_HALF_WIDTH }],
       ];
+      let start = base;
       for (const [type, length, extra] of defs) {
-        if (start >= sMax) break;
         const segment = makeSegment(this.segments.length, type, start, start + length, extra);
         // Absolute anchors preserve the published pacing despite floating-point accumulation.
         segment.sStart = start;
@@ -92,9 +92,9 @@ export class TrackModel {
         this.segments.push(segment);
         start += length;
       }
-      cycle += 1;
+      this._cycle += 1;
+      this._generatedTo = start;
     }
-    this._generatedTo = start;
     return this.segments;
   }
 
@@ -175,12 +175,12 @@ export class TrackModel {
     const t = smooth((s - segment.sGapEnd) / (segment.sEnd - segment.sGapEnd));
     return {
       surfaceType: 'landing',
-      halfWidth: TRACK.HALF_WIDTH + (TRACK.LANDING_HALF_WIDTH - TRACK.HALF_WIDTH) * t,
+      halfWidth: TRACK.LANDING_HALF_WIDTH + (TRACK.HALF_WIDTH - TRACK.LANDING_HALF_WIDTH) * t,
       lift: 0.9 * (1 - t),
     };
   }
 
-  sample(s, arm = 'center') {
+  sample(s, arm = 'center', u = 0) {
     if (!Number.isFinite(s)) s = 0;
     s = Math.max(0, s);
     const segment = this.getSegmentAt(s);
@@ -203,8 +203,12 @@ export class TrackModel {
     if (up.y < 0) up.negate();
     const pos = base.addScaledVector(finalRight, offset).addScaledVector(up, surface.lift);
     const halfWidth = surface.halfWidth;
+    const pipe = surface.surfaceType === 'gap'
+      ? { yLift: 0, bankAngle: 0 }
+      : getPipeOffset(Number.isFinite(u) ? u : 0, halfWidth);
     return {
       s, pos, tangent, right: finalRight, up, halfWidth, surfaceType: surface.surfaceType,
+      bankAngle: Number.isFinite(pipe.bankAngle) ? pipe.bankAngle : 0,
       segment,
       forkArm: segment.type === 'fork' && (arm === 'left' || arm === 'right') ? arm : 'center',
       armOffset: offset,

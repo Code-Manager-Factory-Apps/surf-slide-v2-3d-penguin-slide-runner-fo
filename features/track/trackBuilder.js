@@ -135,6 +135,23 @@ export class TrackBuilder {
     return segment.type === 'fork' && s > segment.sSplit && s < segment.sRejoin ? ['left', 'right'] : ['center'];
   }
 
+  _solidSpans(segment) {
+    if (segment.type === 'glider') {
+      return [
+        [segment.sStart, segment.sRampEnd],
+        [segment.sGapEnd, segment.sEnd],
+      ];
+    }
+    if (segment.type === 'fork') {
+      return [
+        [segment.sStart, segment.sSplit],
+        [segment.sSplit, segment.sRejoin],
+        [segment.sRejoin, segment.sEnd],
+      ];
+    }
+    return [[segment.sStart, segment.sEnd]];
+  }
+
   _makeChunk(segment, s0, s1, arm) {
     const group = new THREE.Group();
     const isRisk = segment.type === 'fork' && arm === segment.riskArm;
@@ -208,14 +225,20 @@ export class TrackBuilder {
     const segments = this.model.getSegmentsInRange(minS, maxS);
     const keep = new Set();
     for (const segment of segments) {
-      const first = Math.max(0, Math.floor(Math.max(minS, segment.sStart) / CHUNK));
-      const last = Math.floor(Math.min(maxS, segment.sEnd - 0.001) / CHUNK);
-      for (let n = first; n <= last; n++) {
-        const s0 = Math.max(segment.sStart, n * CHUNK), s1 = Math.min(segment.sEnd, (n + 1) * CHUNK);
-        if (s1 - s0 < 1) continue;
-        for (const arm of this._armFor(segment, (s0 + s1) * 0.5)) {
-          const key = `${segment.index}:${n}:${arm}`; keep.add(key);
-          if (!this.chunks.has(key)) this.chunks.set(key, this._makeChunk(segment, s0, s1, arm));
+      const spans = this._solidSpans(segment);
+      for (let spanIndex = 0; spanIndex < spans.length; spanIndex++) {
+        const [spanStart, spanEnd] = spans[spanIndex];
+        if (spanEnd - spanStart < 0.5 || spanEnd <= minS || spanStart >= maxS) continue;
+        const count = Math.max(1, Math.ceil((spanEnd - spanStart) / CHUNK));
+        const stepS = (spanEnd - spanStart) / count;
+        for (let i = 0; i < count; i++) {
+          const s0 = spanStart + i * stepS;
+          const s1 = i === count - 1 ? spanEnd : spanStart + (i + 1) * stepS;
+          if (s1 < minS || s0 > maxS) continue;
+          for (const arm of this._armFor(segment, (s0 + s1) * 0.5)) {
+            const key = `${segment.index}:${spanIndex}:${i}:${arm}`; keep.add(key);
+            if (!this.chunks.has(key)) this.chunks.set(key, this._makeChunk(segment, s0, s1, arm));
+          }
         }
       }
       if (segment.type === 'fork') {
@@ -235,6 +258,7 @@ export class TrackBuilder {
     const step = 18;
     for (let s = Math.ceil(minS / step) * step; s <= maxS; s += step) {
       const seg = this.model.getSegmentAt(s);
+      if (seg.type === 'glider' && s > seg.sRampEnd && s < seg.sGapEnd) continue;
       const arms = this._armFor(seg, s);
       for (const arm of arms) for (const side of [-1, 1]) {
         const key = `${seg.index}:${Math.floor(s / step)}:${arm}:${side}`;
@@ -245,7 +269,12 @@ export class TrackBuilder {
     for (const [key, group] of this.decor) if (!decorKeep.has(key)) { removeGroup(this.scene, group, true); this.decor.delete(key); }
   }
 
-  reset() { this.update(0); }
+  reset() {
+    for (const group of this.chunks.values()) removeGroup(this.scene, group);
+    for (const map of [this.decor, this.forks]) for (const group of map.values()) removeGroup(this.scene, group, true);
+    this.chunks.clear(); this.decor.clear(); this.forks.clear();
+    this.update(0);
+  }
 
   dispose() {
     for (const group of this.chunks.values()) removeGroup(this.scene, group);

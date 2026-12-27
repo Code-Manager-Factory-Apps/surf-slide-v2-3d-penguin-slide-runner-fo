@@ -470,9 +470,12 @@ export function PenguinRig() {
       waddleTimer = Math.max(waddleTimer, 0.32 * Math.min(1, waddlePulse));
     }
 
+    const safeSteer = Number.isFinite(steerNorm) ? steerNorm : 0;
+    const safeBank = Number.isFinite(bankRad) ? bankRad : 0;
+
     // Smooth steering for secondary motion
     const steerLerp = 1 - Math.exp(-12 * step);
-    smoothedSteer += (steerNorm - smoothedSteer) * steerLerp;
+    smoothedSteer += (safeSteer - smoothedSteer) * steerLerp;
 
     // --- Glider Pop-Open Spring (with overshoot) ---
     const targetOpen = mode === 'glider' ? 1.0 : 0.0;
@@ -514,7 +517,7 @@ export function PenguinRig() {
     const tuckFactor = isAirborne ? Math.max(hopEnv, THREE.MathUtils.clamp(airHeight * 0.8, 0, 1)) : 0;
 
     // --- Banking & Leaning ---
-    const bankAmount = bankRad !== 0 ? bankRad : -smoothedSteer * 0.38;
+    const bankAmount = safeBank !== 0 ? safeBank : -smoothedSteer * 0.38;
     rigRoot.rotation.z = bankAmount + waddleRoll;
     rigRoot.rotation.y = -smoothedSteer * 0.18 + waddleYaw;
 

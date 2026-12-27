@@ -111,7 +111,7 @@ export class HudController {
 
   integer(value) {
     const number = Number(value);
-    return Number.isFinite(number) ? Math.max(0, Math.round(number)).toLocaleString() : '0';
+    return Number.isFinite(number) ? Math.max(0, Math.floor(number)).toLocaleString() : '0';
   }
 
   setText(element, value) {
